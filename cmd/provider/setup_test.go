@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/resource"
 	"k8s.io/apimachinery/pkg/types"
@@ -17,6 +18,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 )
 
@@ -44,14 +46,61 @@ func TestEntryOwnership(t *testing.T) {
 		{"empty", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := validateEntryDN(tc.dn, "media", bases)
+			err := validateEntryDN(tc.dn, "media", bases, nil)
 			if (err == nil) != tc.allowed {
 				t.Fatalf("allowed=%v, error=%v", tc.allowed, err)
 			}
 		})
 	}
-	if err := validateEntryDN("uid=media.jellyfin,ou=system,dc=example,dc=test", "media", nil); err == nil {
+	if err := validateEntryDN("uid=media.jellyfin,ou=system,dc=example,dc=test", "media", nil, nil); err == nil {
 		t.Fatal("empty allowed bases accepted")
+	}
+}
+func TestUnprefixedNamespaceAuthorization(t *testing.T) {
+	selector := &metav1.LabelSelector{MatchLabels: map[string]string{"directory": "shared"}}
+	for _, tc := range []struct {
+		name, dn string
+		allowed  bool
+	}{
+		{"unprefixed group", "cn=immich.user,ou=groups,dc=example,dc=test", true},
+		{"own prefix", "cn=default.immich.user,ou=groups,dc=example,dc=test", true},
+		{"single segment", "cn=photos,ou=groups,dc=example,dc=test", true},
+		{"other namespace prefix", "cn=media.jellyfin.admin,ou=groups,dc=example,dc=test", false},
+		{"unselected namespace prefix", "cn=kube-system.user,ou=groups,dc=example,dc=test", false},
+		{"namespace name", "cn=media,ou=groups,dc=example,dc=test", false},
+		{"case normalized namespace", "cn=MEDIA.Jellyfin.admin,ou=groups,dc=example,dc=test", false},
+		{"escaped dot", `cn=media\2ejellyfin.admin,ou=groups,dc=example,dc=test`, false},
+		{"outside allowed bases", "cn=immich.user,ou=users,dc=example,dc=test", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			pc := &configapi.ClusterProviderConfig{ObjectMeta: metav1.ObjectMeta{Name: "shared"}, Spec: configapi.ClusterProviderConfigSpec{ProviderConfigSpec: configapi.ProviderConfigSpec{Credentials: credentials("platform")}, NamespaceSelector: selector, AllowedBases: []string{"ou=groups,dc=example,dc=test"}, UnprefixedNamespaces: []string{"default"}}}
+			namespaces := []client.Object{pc,
+				&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "default", Labels: map[string]string{"directory": "shared"}}},
+				&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "media", Labels: map[string]string{"directory": "shared"}}},
+				&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "kube-system"}},
+			}
+			kube := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(namespaces...).Build()
+			entry := testEntry("ClusterProviderConfig", "shared")
+			entry.Namespace = "default"
+			entry.Spec.ForProvider.DN = tc.dn
+			meta.SetExternalName(entry, "")
+			_, _, err := providerSettings(context.Background(), kube, entry)
+			if (err == nil) != tc.allowed {
+				t.Fatalf("allowed=%v error=%v", tc.allowed, err)
+			}
+		})
+	}
+	// Other namespaces keep the prefix requirement.
+	if err := validateEntryDN("cn=immich.user,ou=groups,dc=example,dc=test", "media", []string{"ou=groups,dc=example,dc=test"}, nil); err == nil {
+		t.Fatal("namespace outside unprefixedNamespaces omitted its prefix")
+	}
+}
+func TestUnprefixedNamespaceLookupFailsClosed(t *testing.T) {
+	err := validateEntryDN("cn=immich.user,ou=groups,dc=example,dc=test", "default", []string{"ou=groups,dc=example,dc=test"}, func(string) (bool, error) {
+		return false, fmt.Errorf("namespaces is forbidden")
+	})
+	if err == nil {
+		t.Fatal("a failed namespace lookup accepted the name")
 	}
 }
 

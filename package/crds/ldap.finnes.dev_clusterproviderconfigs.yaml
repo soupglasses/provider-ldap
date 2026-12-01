@@ -149,6 +149,16 @@ spec:
                   x-kubernetes-validations:
                     - message: namespaceSelector must contain at least one label requirement
                       rule: (has(self.matchLabels) && size(self.matchLabels) > 0) || (has(self.matchExpressions) && size(self.matchExpressions) > 0)
+                unprefixedNamespaces:
+                  description: |-
+                    UnprefixedNamespaces may also name entries without their namespace prefix.
+                    The first dot-separated part of such a name must not be an existing namespace.
+                  items:
+                    maxLength: 63
+                    pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
+                    type: string
+                  type: array
+                  x-kubernetes-list-type: set
               required:
                 - allowedBases
                 - credentials
