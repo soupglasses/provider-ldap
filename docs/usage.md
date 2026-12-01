@@ -99,7 +99,11 @@ Adjust the subject if your runtime uses a different name or namespace.
 `ClusterProviderConfig` additionally requires a nonempty `namespaceSelector`,
 explicit credential Secret namespace, TLS, and `allowedBases`. Each entry must
 be a direct child of an allowed base, with first RDN value starting
-`<namespace>.`. Administrators must control authorization labels. LDAP ACLs
+`<namespace>.`. Namespaces listed in `unprefixedNamespaces` may also omit that
+prefix, as in `cn=immich.user` from `default`, provided the first dot-separated
+part of the value is not an existing namespace's name. The check uses the same
+namespace `get` permission and refuses the name when the lookup fails.
+Administrators must control authorization labels. LDAP ACLs
 remain the directory permission boundary. In-use configurations are protected
 by standard ProviderConfigUsage tracking. Namespaced configurations discover UUIDs
 within advertised namingContexts; shared configurations search only allowedBases.

@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/crossplane/crossplane-runtime/v2/pkg/meta"
 	"net"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -20,9 +21,11 @@ import (
 	entryapi "github.com/soupglasses/provider-ldap/apis/namespaced/ldap/v1alpha1"
 	configapi "github.com/soupglasses/provider-ldap/apis/namespaced/v1beta1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/validation"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/yaml"
 )
@@ -58,7 +61,9 @@ func parseConnection(data []byte) (ConnectionDocument, error) {
 }
 
 // validateEntryDN uses parsed RDNs so escaping and case changes cannot escape the ownership boundary.
-func validateEntryDN(raw, namespace string, bases []string) error {
+// A nil namespaceExists requires the namespace prefix; otherwise an unprefixed RDN
+// must not begin with another namespace's name.
+func validateEntryDN(raw, namespace string, bases []string, namespaceExists func(string) (bool, error)) error {
 	dn, err := ldap.ParseDN(raw)
 	if err != nil || len(dn.RDNs) < 2 {
 		return fmt.Errorf("entry requires a valid child DN")
@@ -68,9 +73,32 @@ func validateEntryDN(raw, namespace string, bases []string) error {
 			return fmt.Errorf("multivalued RDNs are not permitted")
 		}
 	}
-	if !strings.HasPrefix(strings.ToLower(dn.RDNs[0].Attributes[0].Value), namespace+".") {
+	value := strings.ToLower(dn.RDNs[0].Attributes[0].Value)
+	prefixed := strings.HasPrefix(value, namespace+".")
+	if !prefixed && namespaceExists == nil {
 		return fmt.Errorf("entry RDN must start with its namespace followed by a dot")
 	}
+	if err := requireAllowedParent(dn, bases); err != nil {
+		return err
+	}
+	if prefixed {
+		return nil
+	}
+	first, _, _ := strings.Cut(value, ".")
+	if len(validation.IsDNS1123Label(first)) > 0 {
+		return nil
+	}
+	exists, err := namespaceExists(first)
+	if err != nil {
+		return fmt.Errorf("cannot check the entry RDN against namespace names: %w", err)
+	}
+	if exists {
+		return fmt.Errorf("an unprefixed entry RDN must not start with a namespace name")
+	}
+	return nil
+}
+
+func requireAllowedParent(dn *ldap.DN, bases []string) error {
 	parent := &ldap.DN{RDNs: dn.RDNs[1:]}
 	for _, rawBase := range bases {
 		base, err := ldap.ParseDN(rawBase)
@@ -130,6 +158,15 @@ func providerSettings(ctx context.Context, k client.Client, entry *entryapi.Entr
 		}
 		if !selector.Matches(labels.Set(namespace.Labels)) {
 			return creds, scope, fmt.Errorf("entry namespace is not authorized by the directory backend")
+		}
+		if slices.Contains(pc.Spec.UnprefixedNamespaces, entry.Namespace) {
+			scope.namespaceExists = func(name string) (bool, error) {
+				err := k.Get(ctx, types.NamespacedName{Name: name}, &corev1.Namespace{})
+				if apierrors.IsNotFound(err) {
+					return false, nil
+				}
+				return err == nil, err
+			}
 		}
 		if err := scope.authorize(entry.Spec.ForProvider.DN); err != nil {
 			return creds, scope, err

@@ -30,11 +30,13 @@ type identityScope struct {
 	namespace string
 	bases     []string
 	shared    bool
+	// namespaceExists is set when the namespace may omit its prefix.
+	namespaceExists func(name string) (bool, error)
 }
 
 func (s identityScope) authorize(dn string) error {
 	if s.shared {
-		return validateEntryDN(dn, s.namespace, s.bases)
+		return validateEntryDN(dn, s.namespace, s.bases, s.namespaceExists)
 	}
 	_, err := parseDN(dn)
 	return err

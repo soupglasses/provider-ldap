@@ -61,6 +61,13 @@ type ClusterProviderConfigSpec struct {
 	// +kubebuilder:validation:MinItems=1
 	// +kubebuilder:validation:items:MinLength=1
 	AllowedBases []string `json:"allowedBases"`
+	// UnprefixedNamespaces may also name entries without their namespace prefix.
+	// The first dot-separated part of such a name must not be an existing namespace.
+	// +optional
+	// +listType=set
+	// +kubebuilder:validation:items:MaxLength=63
+	// +kubebuilder:validation:items:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	UnprefixedNamespaces []string `json:"unprefixedNamespaces,omitempty"`
 }
 
 // +kubebuilder:object:root=true
