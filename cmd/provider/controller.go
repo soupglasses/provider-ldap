@@ -80,7 +80,7 @@ func (c *ldapConnector) Connect(ctx context.Context, mg resource.Managed) (manag
 	return external, nil
 }
 
-// Set the initial adoption anchor once; subsequent reconciles preserve the bound UUID.
+// Set the initial adoption anchor to an authorized DN; subsequent reconciles preserve the bound UUID.
 type dnInitializer struct{ kube client.Client }
 
 func (i *dnInitializer) Initialize(ctx context.Context, mg resource.Managed) error {
@@ -91,7 +91,25 @@ func (i *dnInitializer) Initialize(ctx context.Context, mg resource.Managed) err
 	if _, err := parseDN(entry.Spec.ForProvider.DN); err != nil {
 		return err
 	}
-	if meta.GetExternalName(entry) != "" {
+	binding := meta.GetExternalName(entry)
+	if binding != "" {
+		if entry.Status.AtProvider.UUID != "" || entry.Status.AtProvider.DN != "" {
+			return nil
+		}
+		if _, err := identityUUID(binding); err == nil {
+			return nil
+		}
+	}
+	unbound := entry.DeepCopy()
+	meta.SetExternalName(unbound, "")
+	_, scope, err := providerSettings(ctx, i.kube, unbound)
+	if err != nil {
+		// Connect reports the same error after recording provider usage.
+		return nil
+	}
+	// Create authorizes its target before any Add, so an unauthorized DN anchor
+	// that never bound an identity was never created here and cannot be adopted.
+	if binding != "" && scope.authorize(binding) == nil {
 		return nil
 	}
 	meta.SetExternalName(entry, entry.Spec.ForProvider.DN)

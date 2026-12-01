@@ -16,6 +16,7 @@ import (
 	xpv2 "github.com/crossplane/crossplane/apis/v2/core/v2"
 	"github.com/go-ldap/ldap/v3"
 	entryapi "github.com/soupglasses/provider-ldap/apis/namespaced/ldap/v1alpha1"
+	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
@@ -74,6 +75,48 @@ func TestRecentlyCreatedEntryDeletesWithoutConsistencyDelay(t *testing.T) {
 	remaining := &entryapi.Entry{}
 	if err := kube.Get(ctx, request.NamespacedName, remaining); !apierrors.IsNotFound(err) {
 		t.Fatalf("recent creation kept the deleted Entry finalized: %v", err)
+	}
+}
+func TestInitializerStoresOnlyAuthorizedAnchors(t *testing.T) {
+	authorized := "uid=media.service,ou=system,dc=example,dc=test"
+	foreign := "uid=other.service,ou=system,dc=example,dc=test"
+	legacy := "uid=media.legacy,ou=system,dc=example,dc=test"
+	for _, tc := range []struct {
+		name, spec, binding, boundUUID, want string
+	}{
+		{"new authorized entry", authorized, "", "", authorized},
+		{"new foreign entry", foreign, "", "", ""},
+		{"foreign anchor never bound", authorized, foreign, "", authorized},
+		{"foreign anchor of a bound identity", authorized, foreign, identityA, foreign},
+		{"authorized adoption anchor", authorized, legacy, "", legacy},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := context.Background()
+			pc := &configapi.ClusterProviderConfig{ObjectMeta: metav1.ObjectMeta{Name: "shared"}, Spec: configapi.ClusterProviderConfigSpec{ProviderConfigSpec: configapi.ProviderConfigSpec{Credentials: credentials("platform")}, NamespaceSelector: &metav1.LabelSelector{MatchLabels: map[string]string{"directory": "shared"}}, AllowedBases: []string{"ou=system,dc=example,dc=test"}}}
+			ns := &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: "media", Labels: map[string]string{"directory": "shared"}}}
+			seed := testEntry("ClusterProviderConfig", "shared")
+			seed.Name = "service"
+			seed.Spec.ForProvider.DN = tc.spec
+			meta.SetExternalName(seed, tc.binding)
+			seed.Status.AtProvider.UUID = tc.boundUUID
+			kube := fake.NewClientBuilder().WithScheme(testScheme(t)).WithObjects(pc, ns, seed).Build()
+			entry := &entryapi.Entry{}
+			if err := kube.Get(ctx, types.NamespacedName{Namespace: seed.Namespace, Name: seed.Name}, entry); err != nil {
+				t.Fatal(err)
+			}
+			entry.Status.AtProvider.UUID = tc.boundUUID
+			if err := (&dnInitializer{kube: kube}).Initialize(ctx, entry); err != nil {
+				t.Fatal(err)
+			}
+			if got := meta.GetExternalName(entry); got != tc.want {
+				t.Fatalf("external name = %q, want %q", got, tc.want)
+			}
+			if tc.want == authorized {
+				if _, _, err := providerSettings(ctx, kube, entry); err != nil {
+					t.Fatalf("authorized anchor still refused: %v", err)
+				}
+			}
+		})
 	}
 }
 func TestDeletionEventEnqueuesWithoutStatusLoops(t *testing.T) {
