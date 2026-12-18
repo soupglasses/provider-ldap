@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Sofie Finnes <sofie+git@finnes.dev>
 # SPDX-License-Identifier: Apache-2.0
-FROM --platform=$BUILDPLATFORM golang:1.27.4-alpine3.23@sha256:f70850ef6ce341e8b6427f677049145d63c0b7ce002d4d7e3d464828b1b96dcd AS generate
+FROM --platform=$BUILDPLATFORM golang:1.27.5-alpine3.25@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS generate
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN apk add --no-cache bash ca-certificates
@@ -31,7 +31,7 @@ COPY --from=generate /src/apis /apis
 FROM scratch AS coverage
 COPY --from=unit-tests /out/coverage.out /coverage.out
 
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS runtime
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS runtime
 LABEL org.opencontainers.image.source="https://github.com/soupglasses/provider-ldap"
 COPY --from=generate /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
 COPY --from=build /out/provider /provider
@@ -40,7 +40,7 @@ COPY LICENSES/ /licenses/
 USER 65532:65532
 ENTRYPOINT ["/provider"]
 
-FROM alpine:3.25@sha256:69447917796609cfd4bc55d0e4989e311549510ca3c5ee4eb768e25dce5f78bc AS tests
+FROM alpine:3.25@sha256:deacde40308b959536d03736c06b3d40e090189155a25fe244ec5c606cf9dc2e AS tests
 RUN apk add --no-cache openldap openldap-back-mdb openldap-clients
 COPY --from=tests-build /out/check /tests/check
 USER 65532:65532
