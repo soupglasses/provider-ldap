@@ -9,7 +9,7 @@ manifests=examples/group.yaml,examples/service-account.yaml
 [[ -s "$package_file" ]] || { echo "Build $package_file first: mise run build" >&2; exit 1; }
 export KIND_CLUSTER_NAME="$provider-e2e-$$"
 registry="$KIND_CLUSTER_NAME-registry"
-registry_image=registry:3.1.3@sha256:29172d09b5bc18e830ee72cb587f969766f6305b479daacab52575e1bbc27469
+registry_image=registry:3.1.4@sha256:478f5cb50b0be69cec368703677c25cfc92f69b47dc35ad0d79f797f461f00d2
 work_dir=$(mktemp -d)
 export KUBECONFIG="$work_dir/kubeconfig"
 KUBECTL=$(command -v kubectl)
