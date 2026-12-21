@@ -5,7 +5,7 @@ kind: Provider
 metadata:
   name: ldap
 spec:
-  package: ghcr.io/soupglasses/provider-ldap:v0.6.1@sha256:e15f7d38711fcfcc8e3aff107f76d70809e29a59dc5bb48b4386a9182070554d
+  package: ghcr.io/soupglasses/provider-ldap:v0.6.2@sha256:a03809dfde0d8ea33fb63901ec7051f45d10b18d12f6cbc8984a4c3d3151fd59
   revisionHistoryLimit: 2
   runtimeConfigRef:
     name: provider-ldap
